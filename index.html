@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>极速梦幻粒子蛋糕 - 爸爸生日快乐</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            /* 保持梦幻的深紫背景 */
+            background: radial-gradient(circle at center, #1a0b2e 0%, #05000a 100%);
+            font-family: "Microsoft YaHei", sans-serif;
+            -webkit-tap-highlight-color: transparent;
+            cursor: pointer;
+        }
+
+        #canvas {
+            display: block;
+            width: 100vw;
+            height: 100vh;
+        }
+
+        #clickHint {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: rgba(255, 200, 220, 0.9);
+            font-size: 16px;
+            pointer-events: none;
+            letter-spacing: 6px;
+            text-transform: uppercase;
+            text-shadow: 0 0 15px rgba(255, 105, 180, 0.8);
+            animation: breathe 3s infinite ease-in-out;
+        }
+
+        @keyframes breathe {
+            0%, 100% { opacity: 0.3; transform: translate(-50%, -50%) scale(0.95); }
+            50% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); }
+        }
+
+        #visualizer {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            display: flex;
+            gap: 4px;
+            opacity: 0;
+            transition: opacity 1s;
+            pointer-events: none;
+            z-index: 900;
+        }
+        
+        .bar {
+            width: 3px;
+            height: 15px;
+            background: #FF80AB; 
+            border-radius: 10px;
+            box-shadow: 0 0 10px #FF80AB;
+        }
+
+        #resetBtn {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+            background: rgba(255, 255, 255, 0.05);
+            color: #F8BBD0;
+            border: 1px solid rgba(255, 192, 203, 0.2);
+            padding: 8px 18px;
+            border-radius: 30px;
+            cursor: pointer;
+            font-size: 12px;
+            letter-spacing: 1px;
+            transition: all 0.5s;
+            backdrop-filter: blur(5px);
+        }
+        #resetBtn:hover {
+            background: rgba(255, 192, 203, 0.15);
+            color: #fff;
+            box-shadow: 0 0 15px rgba(255, 105, 180, 0.4);
+        }
+    </style>
+</head>
+<body>
+
+    <div id="clickHint">✨ 点击开启生日惊喜 ✨</div>
+    
+    <div id="visualizer">
+        <div class="bar"></div><div class="bar"></div><div class="bar"></div><div class="bar"></div>
+    </div>
+
+    <button id="resetBtn">重置</button>
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const clickHint = document.getElementById('clickHint');
+        const resetBtn = document.getElementById('resetBtn');
+        const visualizer = document.getElementById('visualizer');
+        const bars = document.querySelectorAll('.bar');
+
+        let width = window.innerWidth;
+        let height = window.innerHeight;
+        let cx = width / 2;
+        let cy = height / 2;
+
+        let particles = [];
+        let state = 'idle'; 
+        let angleY = 0;
+        let textScale = 0;
+        let textAlpha = 0;
+
+        // 【配色方案】梦幻粉白
+        const COLORS = {
+            layer1: '#F8BBD0',    // 柔和樱花粉
+            layer1Top: '#FFCDD2', // 亮粉
+            
+            layer2: '#FFFFFF',    // 纯白
+            layer2Top: '#FFF5F8', // 奶白
+            
+            layer3: '#F48FB1',    // 蜜桃粉
+            layer3Top: '#FF80AB', // 亮蜜桃
+            
+            deco:   '#FFF9C4',    // 柔光金
+            candle: '#FFFFFF',    
+            flame:  '#FFAB91',    // 柔和橙粉
+            cherry: '#EC407A',    // 宝石红
+            star:   '#E1BEE7'     // 紫色星尘
+        };
+
+        // --- 音频系统 ---
+        let audioCtx = null;
+        let isPlaying = false;
+        let nextNoteTimer = null;
+
+        function getAudioContext() {
+            if (!audioCtx) {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return null;
+                audioCtx = new AudioContext();
+            }
+            return audioCtx;
+        }
+
+        function playTone(freq, duration) {
+            if (!audioCtx) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            
+            osc.type = 'sine'; 
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            osc.start();
+            
+            const now = audioCtx.currentTime;
+            gain.gain.setValueAtTime(0, now);
+            gain.gain.linearRampToValueAtTime(0.4, now + 0.1); 
+            gain.gain.exponentialRampToValueAtTime(0.001, now + duration + 0.2); 
+            
+            osc.stop(now + duration + 0.3);
+            
+            bars.forEach((bar) => {
+                bar.style.animation = 'none';
+                bar.offsetHeight; 
+                bar.style.transition = 'height 0.2s';
+                bar.style.height = (5 + Math.random() * 20) + 'px';
+                setTimeout(() => { bar.style.height = '3px'; }, 200);
+            });
+        }
+
+        async function startMusicSequence() {
+            const ctx = getAudioContext();
+            if (!ctx) return;
+            if (ctx.state === 'suspended') await ctx.resume();
+
+            isPlaying = true;
+            visualizer.style.opacity = 1;
+
+            const song = [
+                {f:392, d:0.4}, {f:392, d:0.2}, {f:440, d:0.6}, {f:392, d:0.6}, {f:523, d:0.6}, {f:494, d:1.0},
+                {f:392, d:0.4}, {f:392, d:0.2}, {f:440, d:0.6}, {f:392, d:0.6}, {f:587, d:0.6}, {f:523, d:1.0},
+                {f:392, d:0.4}, {f:392, d:0.2}, {f:784, d:0.6}, {f:659, d:0.6}, {f:523, d:0.6}, {f:494, d:0.6}, {f:440, d:0.6},
+                {f:698, d:0.4}, {f:698, d:0.2}, {f:659, d:0.6}, {f:523, d:0.6}, {f:587, d:0.6}, {f:523, d:1.2}
+            ];
+
+            let index = 0;
+            function playNext() {
+                if (!isPlaying) return;
+                const note = song[index];
+                playTone(note.f, note.d);
+                index++;
+                if (index >= song.length) {
+                    index = 0;
+                    nextNoteTimer = setTimeout(playNext, 2000);
+                } else {
+                    nextNoteTimer = setTimeout(playNext, note.d * 1000);
+                }
+            }
+            playNext();
+        }
+
+        function stopMusic() {
+            isPlaying = false;
+            clearTimeout(nextNoteTimer);
+            visualizer.style.opacity = 0;
+        }
+
+        // --- 粒子类 ---
+        class Particle {
+            constructor(tx, ty, tz, color, type) {
+                this.tx = tx; 
+                this.ty = ty; 
+                this.tz = tz;
+                
+                const r = 2500;
+                this.x = (Math.random()-0.5)*r;
+                this.y = (Math.random()-0.5)*r;
+                this.z = (Math.random()-0.5)*r;
+                
+                this.color = color;
+                this.type = type;
+                this.alpha = 1;
+                this.scale = 1;
+                
+                // 粒子基础大小
+                this.baseSize = Math.random() * 2.0 + 1.2; 
+                
+                this.vx = 0; this.vy = 0; this.vz = 0;
+                this.sx = 0; this.sy = 0;
+
+                this.delay = Math.random() * 80;
+                
+                this.floatSpeed = Math.random() * 0.002 + 0.001;
+                this.floatOffset = Math.random() * Math.PI * 2;
+                
+                if (this.type === 'star') {
+                    this.baseSize = Math.random() * 3.5; 
+                    this.alpha = Math.random() * 0.5 + 0.2;
+                }
+            }
+
+            update() {
+                if (state === 'idle') {
+                    const speed = 0.001; 
+                    const cos = Math.cos(speed);
+                    const sin = Math.sin(speed);
+                    const nx = this.x * cos - this.z * sin;
+                    const nz = this.x * sin + this.z * cos;
+                    this.x = nx;
+                    this.z = nz;
+
+                    this.alpha = 0.4 + 0.4 * Math.sin(Date.now() * 0.002 + this.floatOffset);
+                    this.y += Math.sin(Date.now() * 0.001 + this.floatOffset) * 0.5;
+                }
+                else if (state === 'assembling') {
+                    if (this.delay > 0) {
+                        this.delay--;
+                        this.y += Math.sin(Date.now() * 0.002 + this.floatOffset) * 0.2;
+                        return;
+                    }
+                    const ease = 0.06;
+                    this.x += (this.tx - this.x) * ease;
+                    this.y += (this.ty - this.y) * ease;
+                    this.z += (this.tz - this.z) * ease;
+                    
+                    if (this.type !== 'star') {
+                        this.alpha += (1 - this.alpha) * 0.08;
+                    } else {
+                        this.alpha = 0.4 + 0.2 * Math.sin(Date.now() * 0.002 + this.floatOffset);
+                    }
+                }
+                else if (state === 'cake') {
+                    if (this.type === 'star') {
+                        this.x += Math.sin(Date.now() * this.floatSpeed) * 1.5;
+                        this.y += Math.cos(Date.now() * this.floatSpeed) * 1.5;
+                        this.alpha = 0.3 + 0.3 * Math.sin(Date.now() * 0.002 + this.floatOffset);
+                    } else {
+                        // 悬浮感
+                        const levitate = Math.sin(Date.now() * 0.0015) * 5; 
+                        
+                        // 粒子微动
+                        const floatRange = 3.0;
+                        this.x = this.tx + Math.sin(Date.now() * 0.002 + this.floatOffset) * floatRange;
+                        this.y = this.ty + Math.cos(Date.now() * 0.002 + this.floatOffset) * floatRange + levitate;
+                        this.z = this.tz;
+                        
+                        this.alpha = 1; 
+
+                        if (this.type === 'flame') {
+                             this.y += Math.sin(Date.now() / 40) * 3;
+                             this.color = COLORS.flame; 
+                        }
+                    }
+                }
+                else if (state === 'exploding' || state === 'text') {
+                    if (this.vx === 0 && this.vy === 0) {
+                        const theta = Math.random() * Math.PI * 2;
+                        const phi = Math.random() * Math.PI;
+                        const speed = Math.random() * 9 + 2; 
+                        this.vx = speed * Math.sin(phi) * Math.cos(theta);
+                        this.vy = speed * Math.sin(phi) * Math.sin(theta);
+                        this.vz = speed * Math.cos(phi);
+                    }
+                    this.x += this.vx;
+                    this.y += this.vy;
+                    this.z += this.vz;
+                    this.vy += 0.05; 
+                    this.alpha -= 0.005; 
+                }
+
+                let rx = this.x;
+                let rz = this.z;
+
+                if (state !== 'idle') {
+                    const c = Math.cos(angleY);
+                    const s = Math.sin(angleY);
+                    rx = this.x * c - this.z * s;
+                    rz = this.x * s + this.z * c;
+                }
+
+                const fov = 600;
+                const scale = fov / (fov + rz + 300); 
+                this.scale = scale;
+                this.sx = rx * scale + cx;
+                this.sy = this.y * scale + cy;
+            }
+
+            draw() {
+                if (this.alpha <= 0.01 || this.scale <= 0) return;
+                
+                ctx.globalCompositeOperation = 'source-over';
+                
+                ctx.globalAlpha = this.alpha;
+                ctx.fillStyle = this.color;
+
+                let size = this.baseSize * this.scale;
+                
+                // 【性能优化】移除绝大多数 shadowBlur，只保留星尘和火焰
+                ctx.shadowBlur = 0; 
+
+                if (this.type === 'star') {
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = this.color;
+                    ctx.globalCompositeOperation = 'lighter'; 
+                } else if (this.type === 'flame') {
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#FFAB91';
+                    size *= 2.2;
+                }
+
+                ctx.beginPath();
+                ctx.arc(this.sx, this.sy, size, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // --- 场景构建 ---
+        function initScene() {
+            width = canvas.width = window.innerWidth;
+            height = canvas.height = window.innerHeight;
+            cx = width / 2;
+            cy = height / 2;
+            particles = [];
+
+            // 【性能优化】稍微增加间距 (spacing)，减少粒子总数，但通过增加 size 保持视觉饱满
+            // Spacing 5 -> 7/8
+            const addLayer = (yStart, r, h, colorSide, colorTop, spacing = 7, isDeco = false) => {
+                for (let y = 0; y < h; y += spacing) {
+                    const circum = 2 * Math.PI * r;
+                    const count = Math.floor(circum / spacing);
+                    for (let i = 0; i < count; i++) {
+                        const angle = (i / count) * Math.PI * 2 + (Math.random() * 0.15);
+                        const rVar = r + (Math.random() - 0.5) * 12; 
+                        const yVar = yStart + y + (Math.random() - 0.5) * 8; 
+                        particles.push(new Particle(Math.cos(angle)*rVar, yVar, Math.sin(angle)*rVar, colorSide, isDeco?'deco':'base'));
+                    }
+                }
+                const rSteps = Math.floor(r / spacing);
+                for(let j=0; j<rSteps; j++) {
+                    const curR = j * spacing;
+                    const count = Math.floor(2 * Math.PI * curR / spacing) || 1;
+                    for(let i=0; i<count; i++) {
+                        const angle = (i/count)*Math.PI*2 + Math.random();
+                        const jitter = (Math.random() - 0.5) * 6;
+                        particles.push(new Particle(Math.cos(angle)*curR, yStart+jitter, Math.sin(angle)*curR, colorTop, 'base'));
+                    }
+                }
+            };
+            
+            const addDecoRing = (y, r, color, spacing = 22) => {
+                const count = Math.floor(2 * Math.PI * r / spacing);
+                for(let i=0; i<count; i++) {
+                    const angle = (i/count) * Math.PI * 2;
+                    particles.push(new Particle(Math.cos(angle)*r, y+(Math.random()-0.5)*5, Math.sin(angle)*r, color, 'deco'));
+                }
+            };
+
+            // 1. 底层
+            addLayer(160, 160, 80, COLORS.layer1, COLORS.layer1Top, 8); 
+            addDecoRing(160, 165, COLORS.deco, 22); 
+
+            // 2. 中层
+            addLayer(100, 110, 60, COLORS.layer2, COLORS.layer2Top, 7.5);
+            addDecoRing(100, 115, COLORS.cherry, 22);
+
+            // 3. 顶层
+            addLayer(50, 70, 50, COLORS.layer3, COLORS.layer3Top, 7); 
+            addDecoRing(52, 75, COLORS.deco, 25);
+
+            // 4. 蜡烛
+            addLayer(0, 8, 50, '#F5F5F5', '#FFFFFF', 3);
+
+            // 5. 火焰 (减少一点，保留效果)
+            for(let i=0; i<60; i++) {
+                particles.push(new Particle((Math.random()-0.5)*12, -10 - Math.random()*25, (Math.random()-0.5)*12, COLORS.flame, 'flame'));
+            }
+            
+            // 6. 梦幻星尘 (保留，因为不费性能且效果好)
+            for(let i=0; i<150; i++) {
+                 particles.push(new Particle(
+                    (Math.random()-0.5)*1200,
+                    (Math.random()-0.5)*800,
+                    (Math.random()-0.5)*1200,
+                    COLORS.star, 'star'
+                ));
+            }
+        }
+
+        function drawText() {
+            if (textAlpha < 1) textAlpha += 0.01;
+            if (textScale < 1) textScale += 0.01;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.scale(textScale, textScale);
+            ctx.globalAlpha = textAlpha;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+
+            ctx.lineJoin = "round";
+            
+            // 主标题
+            ctx.font = 'bold 80px "Microsoft YaHei"';
+            
+            // 柔光
+            ctx.shadowBlur = 25;
+            ctx.shadowColor = 'rgba(255, 128, 171, 0.9)'; 
+
+            ctx.lineWidth = 3;
+            ctx.strokeStyle = '#880E4F'; 
+            ctx.strokeText("爸爸生日快乐", 0, -40);
+            
+            ctx.fillStyle = '#FFFFFF'; 
+            ctx.fillText("爸爸生日快乐", 0, -40);
+
+            // 副标题
+            ctx.shadowBlur = 10;
+            ctx.font = 'bold 36px Arial';
+            ctx.fillStyle = '#F8BBD0'; 
+            ctx.fillText("Happy Birthday!", 0, 50);
+
+            ctx.restore();
+        }
+
+        function animate() {
+            ctx.clearRect(0, 0, width, height);
+
+            if (state !== 'idle') {
+                angleY += 0.005; 
+            }
+
+            let arrivedCount = 0;
+            let totalStructureParticles = 0;
+
+            particles.forEach(p => {
+                p.update();
+                p.draw();
+                
+                if (state === 'assembling' && p.type !== 'star') {
+                    totalStructureParticles++;
+                    const dist = Math.abs(p.x - p.tx) + Math.abs(p.y - p.ty) + Math.abs(p.z - p.tz);
+                    if (dist < 40) arrivedCount++; 
+                }
+            });
+
+            if (state === 'assembling') {
+                if (arrivedCount > totalStructureParticles * 0.75) {
+                    state = 'cake';
+                    setTimeout(() => { state = 'exploding'; }, 5000); 
+                }
+            } else if (state === 'exploding') {
+                if (textAlpha === 0) {
+                    setTimeout(() => state = 'text', 800);
+                }
+            } else if (state === 'text') {
+                drawText();
+            }
+
+            requestAnimationFrame(animate);
+        }
+
+        document.body.addEventListener('click', async () => {
+            if (state !== 'idle') return; 
+            await startMusicSequence();
+            clickHint.style.opacity = 0;
+            state = 'assembling';
+        });
+
+        resetBtn.addEventListener('click', (e) => {
+            e.stopPropagation(); 
+            stopMusic();
+            clickHint.style.opacity = 1;
+            state = 'idle';
+            angleY = 0;
+            textScale = 0;
+            textAlpha = 0;
+            initScene(); 
+        });
+
+        window.addEventListener('resize', initScene);
+        initScene();
+        animate();
+
+    </script>
+</body>
+</html>
+
+
